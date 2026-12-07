@@ -1,0 +1,52 @@
+# Trafade
+
+Browser Android dengan profil ganda. Tiap profil punya cookie, login, localStorage
+dan riwayat sendiri lewat API multi-profile `androidx.webkit` (`ProfileStore` +
+`WebViewCompat.setProfile`), jadi tidak perlu mengelola `CookieManager` manual.
+
+Situs bisa di-install seperti Chrome: satu ikon di home screen per situs
+(`ShortcutManagerCompat.requestPinShortcut`), dan ganti profil tetap dilakukan
+di dalam app.
+
+- Package: `com.trafade.browser`
+- minSdk 26, compileSdk 37, targetSdk 36, Kotlin + Jetpack Compose + Room
+- Deep link: `trafade://open?space=<id>&profile=<nama>`
+
+## Build lokal
+
+Butuh JDK 17 dan Android SDK platform 37.
+
+```bash
+gradle :app:assembleDebug
+```
+
+## Build lewat GitHub Actions
+
+Workflow `.github/workflows/android.yml` jalan di setiap push ke `main`:
+
+- APK debug diunggah sebagai artifact `Trafade-apk`
+- Release `nightly` diperbarui otomatis dengan APK terbaru
+- Tag `v*` membuat release versi final
+
+Untuk APK bertanda tangan (release), isi secrets repo:
+`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+```bash
+keytool -genkeypair -v -keystore trafade.keystore -alias trafade \
+  -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 trafade.keystore   # isi hasilnya ke secret KEYSTORE_BASE64
+```
+
+## Struktur
+
+- `data/` - Room: profil, situs, URL terakhir per (situs, profil), riwayat
+- `web/WebViewProfiles.kt` - feature gate `MULTI_PROFILE` + WebView per profil
+- `pwa/` - pembacaan `manifest.webmanifest` dan pemasangan shortcut
+- `ui/` - Compose: address bar, sheet profil, daftar situs, riwayat
+
+## Catatan
+
+- Multi-profil butuh WebView yang mendukung `MULTI_PROFILE`. Kalau tidak, app
+  otomatis jalan dalam mode satu profil.
+- Hanya satu WebView yang hidup pada satu waktu supaya hemat memori.
+- Tanpa wrapper Gradle: CI memakai `gradle/actions/setup-gradle` dengan Gradle 9.9.3.
