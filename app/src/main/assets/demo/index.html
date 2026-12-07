@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trafade</title>
+    <style>
+        :root { color-scheme: light; }
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            background: #fbfcfd;
+            color: #0b1220;
+            padding: 28px 22px 40px;
+        }
+        .badge {
+            display: inline-block;
+            background: #dbefec;
+            color: #0f766e;
+            border-radius: 999px;
+            padding: 6px 14px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        h1 { font-size: 30px; margin: 16px 0 6px; letter-spacing: -0.5px; }
+        p { color: #47525c; line-height: 1.55; font-size: 15px; }
+        .card {
+            border: 1px solid #e3e9ed;
+            border-radius: 16px;
+            padding: 16px;
+            margin-top: 18px;
+            background: #fff;
+        }
+        .card h2 { font-size: 15px; margin: 0 0 8px; }
+        button {
+            appearance: none;
+            border: none;
+            border-radius: 10px;
+            padding: 11px 16px;
+            font-size: 14px;
+            font-weight: 600;
+            background: #0f766e;
+            color: #fff;
+            margin: 4px 6px 4px 0;
+        }
+        button.ghost { background: #eef2f5; color: #0b1220; }
+        code { background: #eef2f5; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+        .muted { font-size: 13px; color: #6b7680; }
+    </style>
+</head>
+<body>
+    <span class="badge">Trafade · beranda</span>
+    <h1>Satu browser, banyak akun.</h1>
+    <p>
+        Setiap profil punya cookie, login, dan riwayat sendiri. Buka situs, pilih
+        <b>Install situs ini</b> di menu, dan satu ikon situs itu muncul di home screen.
+        Ganti profil kapan saja dari pill profil di kiri atas.
+    </p>
+
+    <div class="card">
+        <h2>Uji cepat</h2>
+        <p class="muted">Halaman ini lokal, jadi tidak butuh internet.</p>
+        <button onclick="switchProfile('Pribadi')">Pakai profil Pribadi</button>
+        <button class="ghost" onclick="switchProfile('Kerja')">Pakai profil Kerja</button>
+        <p class="muted" id="status">Jembatan web belum tersambung.</p>
+    </div>
+
+    <div class="card">
+        <h2>Coba situs beneran</h2>
+        <p class="muted">
+            Ketik alamat di kolom atas, login di situs itu, lalu ganti profil dan login
+            dengan akun kedua. Kedua sesi tidak saling menimpa.
+        </p>
+        <button onclick="location.href='https://example.com'">Buka example.com</button>
+    </div>
+
+    <p class="muted" style="margin-top:24px">
+        Butuh situs dengan manifest? <code>Install situs ini</code> membaca
+        <code>manifest.webmanifest</code> untuk nama, ikon dan warna tema.
+    </p>
+
+    <script>
+        function switchProfile(name) {
+            var status = document.getElementById('status');
+            if (window.Trafade && window.Trafade.postMessage) {
+                window.Trafade.postMessage(JSON.stringify({ type: 'switchProfile', profile: name }));
+                status.textContent = 'Minta ganti ke profil ' + name + '...';
+            } else {
+                status.textContent = 'Jembatan tidak tersedia di WebView ini — pakai pill profil di atas.';
+            }
+        }
+    </script>
+</body>
+</html>
