@@ -21,6 +21,21 @@ Butuh JDK 17 dan Android SDK 36.
 gradle :app:assembleDebug
 ```
 
+## Kunci rilis
+
+Keystore rilis tidak pernah masuk repo. Salinan lokal ada di `keystore/`
+(di-ignore git) bersama file password-nya; salinan untuk CI disimpan di secret
+`KEYSTORE_BASE64`.
+
+- Alias: `trafade`, RSA 2048, PKCS12, berlaku sampai 2054
+- Sertifikat SHA-256: `678b09d6aa5051bbe5e8a842fc055f17b2f480207dc511cc5b75e057dcdd6eeb`
+- Kalau 4 secret terisi, CI hanya menerbitkan APK rilis bertanda tangan itu
+  (`Trafade-release.apk`); build debug jadi cadangan saat secret kosong.
+
+APK debug lama ditandatangani kunci debug, jadi pindah ke APK rilis sekali ini
+perlu uninstall dulu. Sesudah itu update berikutnya bisa dipasang langsung di
+atasnya tanpa uninstall.
+
 ## Build lewat GitHub Actions
 
 Workflow `.github/workflows/android.yml` jalan di setiap push ke `main`:
