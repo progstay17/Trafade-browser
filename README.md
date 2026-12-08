@@ -12,7 +12,7 @@ Tab: satu WebView hidup pada satu waktu, tab lain menyimpan URL dan state-nya.
 Pindah tab menyimpan state tab lama lalu memuat tab tujuan, jadi tetap hemat memori.
 
 - Package: `com.trafade.browser`
-- Versi: 1.1.0 (versionCode 4)
+- Versi: 1.1.1 (versionCode 5)
 - minSdk 26, targetSdk 36, Kotlin + Jetpack Compose + Room
 - Deep link: `trafade://open?space=<id>&profile=<nama>`
 - Ikon launcher adaptif: `res/drawable-nodpi/ic_launcher_foreground.webp` di atas latar `#3E4921`
@@ -47,7 +47,7 @@ Workflow `.github/workflows/android.yml`:
 - Push ke `main`: build, lalu prerelease `nightly` diperbarui dengan APK rilis
   bertanda tangan (`Trafade-release.apk`). Artifact `Trafade-apk` di tab Actions
   berisi APK yang sama.
-- Push tag `v*` (mis. `v1.1.0`): build dari commit tag itu dan menerbitkan release
+- Push tag `v*` (mis. `v1.1.1`): build dari commit tag itu dan menerbitkan release
   final bernama tag tersebut, bukan prerelease. Unduhan stabil:
   `https://github.com/<owner>/<repo>/releases/latest/download/Trafade-release.apk`
 - `workflow_dispatch`: build manual, tidak menerbitkan release.
@@ -69,8 +69,8 @@ base64 -w0 trafade.keystore   # isi hasilnya ke secret KEYSTORE_BASE64
 Membuat rilis final:
 
 ```bash
-git tag -a v1.1.0 -m "Trafade 1.1.0"
-git push origin v1.1.0
+git tag -a v1.1.1 -m "Trafade 1.1.1"
+git push origin v1.1.1
 ```
 
 ## Struktur
@@ -89,3 +89,9 @@ git push origin v1.1.0
 - `window.open` / `target=_blank` dibuka sebagai tab baru, dan kegagalan muat
   halaman (DNS, koneksi, SSL, renderer berhenti) menampilkan panel error dengan
   tombol coba lagi, bukan halaman kosong.
+- Situs di belakang Cloudflare (mis. claude.ai) bisa membalas HTTP 403 berisi
+  challenge bot yang tidak bisa dilalui WebView. Balasan itu sekarang tampil
+  sebagai panel error dengan tombol "Buka di browser", bukan layar putih kosong.
+- User-Agent tidak lagi membawa penanda WebView (`wv`, `Version/4.0`) dan cookie
+  pihak ketiga diaktifkan, supaya situs tidak menganggap app ini in-app browser
+  yang diblokir.
