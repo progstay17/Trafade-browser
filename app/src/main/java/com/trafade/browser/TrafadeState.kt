@@ -235,6 +235,23 @@ class TrafadeState(private val app: Application) {
                 if (url != null) address = url
                 pageError = null
                 syncButtons(view)
+                // Fallback native: jika setelah beberapa detik halaman masih challenge /
+                // blank (tidak bergantung JS), tampilkan panel error agar tidak putih.
+                val capturedUrl = url
+                view.postDelayed({
+                    if (view !== webView) return@postDelayed
+                    if (pageError != null) return@postDelayed
+                    val currentHost = runCatching { Uri.parse(view.url ?: "").host }.getOrNull()
+                    val capturedHost = runCatching { Uri.parse(capturedUrl ?: "").host }.getOrNull()
+                    if (capturedHost != null && currentHost != null && currentHost != capturedHost) return@postDelayed
+                    val titleLower = view.title?.lowercase() ?: ""
+                    val urlLower = (view.url ?: "").lowercase()
+                    if (titleLower.contains("just a moment") || titleLower.contains("attention required") ||
+                        titleLower.contains("checking your browser") || urlLower.contains("__cf_chl")
+                    ) {
+                        pageError = httpErrorHint(403)
+                    }
+                }, 8000L)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -260,22 +277,54 @@ class TrafadeState(private val app: Application) {
                 // onReceivedHttpError hanya menangkap status >=400; challenge yang gagal
                 // sering berakhir 200 dengan body kosong / "Just a moment...".
                 val capturedUrl = url
+                // Deteksi segera dari title (tidak bergantung evaluateJavascript).
+                val titleLower = view.title?.lowercase() ?: ""
+                if (titleLower.contains("just a moment") || titleLower.contains("attention required") ||
+                    titleLower.contains("checking your browser")
+                ) {
+                    if (pageError == null) pageError = httpErrorHint(403)
+                }
                 view.postDelayed({
                     if (view !== webView) return@postDelayed
-                    if (capturedUrl != null && view.url != null && view.url != capturedUrl) return@postDelayed
+                    val currentHost = runCatching { Uri.parse(view.url ?: "").host }.getOrNull()
+                    val capturedHost = runCatching { Uri.parse(capturedUrl ?: "").host }.getOrNull()
+                    if (capturedHost != null && currentHost != null && currentHost != capturedHost) return@postDelayed
                     runCatching {
                         view.evaluateJavascript(
-                            "(function(){try{var t=(document.title||'').toLowerCase();var b=document.body?(document.body.innerText||''):'';var h=document.documentElement?(document.documentElement.outerHTML||''):'';var hl=h.toLowerCase();if(hl.indexOf('challenges.cloudflare.com')!==-1||hl.indexOf('challenge-platform')!==-1||hl.indexOf('cf-challenge')!==-1||hl.indexOf('turnstile')!==-1||t.indexOf('just a moment')!==-1||b.toLowerCase().indexOf('just a moment')!==-1||b.toLowerCase().indexOf('checking your browser')!==-1||b.toLowerCase().indexOf('verify you are human')!==-1||b.toLowerCase().indexOf('enable javascript and cookies')!==-1)return 'cf';var bt=b.replace(/\\s+/g,' ').trim();if(!bt||bt.length<80)return 'blank';return 'ok';}catch(e){return 'err';}})()"
+                            "(function(){try{var t=(document.title||'').toLowerCase();var b=document.body?(document.body.innerText||''):'';var h=document.documentElement?(document.documentElement.outerHTML||''):'';var hl=h.toLowerCase();if(hl.indexOf('challenges.cloudflare.com')!==-1||hl.indexOf('challenge-platform')!==-1||hl.indexOf('cf-challenge')!==-1||hl.indexOf('turnstile')!==-1||hl.indexOf('cdn-cgi/challenge')!==-1||t.indexOf('just a moment')!==-1||t.indexOf('attention required')!==-1||b.toLowerCase().indexOf('just a moment')!==-1||b.toLowerCase().indexOf('checking your browser')!==-1||b.toLowerCase().indexOf('verify you are human')!==-1||b.toLowerCase().indexOf('enable javascript and cookies')!==-1||b.toLowerCase().indexOf('attention required')!==-1)return 'cf';var bt=b.replace(/\\s+/g,' ').trim();if(!bt||bt.length<100)return 'blank';return 'ok';}catch(e){return 'err';}})()"
                         ) { result ->
                             val r = result?.trim()?.trim('"') ?: ""
-                            if (r == "cf" || r == "blank") {
+                            // Jika callback null/kosong/exception, anggap blank agar tidak putih.
+                            val verdict = if (r.isEmpty() || r == "null" || r == "err") "blank" else r
+                            if (verdict == "cf" || verdict == "blank") {
+                                if (pageError == null) {
+                                    pageError = if (verdict == "cf") httpErrorHint(403) else "Halaman terlihat kosong. Coba \"Buka di browser\"."
+                                }
+                            }
+                        }
+                    }
+                }, 2500L)
+                // Cadangan kedua: challenge Cloudflare kadang baru menampilkan
+                // layar putih setelah beberapa detik; pastikan panel error muncul.
+                view.postDelayed({
+                    if (view !== webView) return@postDelayed
+                    if (pageError != null) return@postDelayed
+                    val currentHost = runCatching { Uri.parse(view.url ?: "").host }.getOrNull()
+                    val capturedHost = runCatching { Uri.parse(capturedUrl ?: "").host }.getOrNull()
+                    if (capturedHost != null && currentHost != null && currentHost != capturedHost) return@postDelayed
+                    runCatching {
+                        view.evaluateJavascript(
+                            "(function(){try{var b=document.body?(document.body.innerText||''):'';var t=(document.title||'').toLowerCase();if(t.indexOf('just a moment')!==-1||b.toLowerCase().indexOf('just a moment')!==-1)return 'cf';var bt=b.replace(/\\s+/g,' ').trim();if(!bt||bt.length<100)return 'blank';return 'ok';}catch(e){return 'blank';}})()"
+                        ) { result ->
+                            val r = result?.trim()?.trim('"') ?: ""
+                            if (r == "cf" || r == "blank" || r.isEmpty() || r == "null") {
                                 if (pageError == null) {
                                     pageError = if (r == "cf") httpErrorHint(403) else "Halaman terlihat kosong. Coba \"Buka di browser\"."
                                 }
                             }
                         }
                     }
-                }, 3500L)
+                }, 6000L)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
