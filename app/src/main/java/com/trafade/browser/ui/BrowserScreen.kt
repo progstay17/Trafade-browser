@@ -118,7 +118,8 @@ fun TrafadeRoot(state: TrafadeState) {
                         ErrorPane(
                             message = error,
                             onRetry = { state.retry() },
-                            onHome = { state.openHome() }
+                            onHome = { state.openHome() },
+                            onOpenBrowser = { state.openExternally() }
                         )
                     }
                     when (state.screen) {
@@ -336,7 +337,12 @@ private fun BrowserBottomBar(state: TrafadeState) {
 }
 
 @Composable
-private fun ErrorPane(message: String, onRetry: () -> Unit, onHome: () -> Unit) {
+private fun ErrorPane(
+    message: String,
+    onRetry: () -> Unit,
+    onHome: () -> Unit,
+    onOpenBrowser: () -> Unit
+) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.fillMaxSize().padding(28.dp),
@@ -362,8 +368,10 @@ private fun ErrorPane(message: String, onRetry: () -> Unit, onHome: () -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onRetry) { Text("Coba lagi") }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onHome) { Text("Beranda") }
+                TextButton(onClick = onOpenBrowser) { Text("Buka di browser") }
             }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onHome) { Text("Beranda") }
         }
     }
 }
