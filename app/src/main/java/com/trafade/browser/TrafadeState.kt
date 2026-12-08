@@ -7,10 +7,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -221,8 +223,12 @@ class TrafadeState(private val app: Application) {
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = userAgentString + " Trafade/1.1"
+            // WebView dikenali situs dari token "wv" / "Version/4.0" lalu diblokir
+            // (Cloudflare, login OAuth) dan hasilnya halaman putih kosong.
+            userAgentString = chromeLikeUserAgent(userAgentString)
         }
+        // Claude, login OAuth, dan situs ber-CAPTCHA butuh cookie pihak ketiga.
+        runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
 
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -270,6 +276,18 @@ class TrafadeState(private val app: Application) {
             ) {
                 if (!request.isForMainFrame) return
                 pageError = friendlyError(error.errorCode, error.description?.toString())
+                progress = 1f
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse
+            ) {
+                if (!request.isForMainFrame) return
+                val code = errorResponse.statusCode
+                if (code < 400) return
+                pageError = httpErrorHint(code)
                 progress = 1f
             }
 
@@ -397,6 +415,12 @@ class TrafadeState(private val app: Application) {
     }
     fun stop() = webView?.stopLoading()
     fun clearError() { pageError = null }
+
+    /** Buka halaman yang sedang tampil di browser lain (Chrome) lewat intent VIEW. */
+    fun openExternally() {
+        val url = webView?.url?.takeIf { it.isNotBlank() } ?: address
+        runCatching { Uri.parse(url) }.getOrNull()?.let { openExternal(it) }
+    }
     fun retry() {
         pageError = null
         val view = webView
@@ -635,6 +659,26 @@ class TrafadeState(private val app: Application) {
     fun dispose() {
         persistSession()
         webView?.let { releaseWebView(it) }
+    }
+
+    /**
+     * Buang penanda WebView dari User-Agent supaya situs melihat Chrome Android biasa.
+     * Token yang dibuang: "; wv)" dan "Version/4.0 ".
+     */
+    private fun chromeLikeUserAgent(base: String): String {
+        val cleaned = base
+            .replace("; wv)", ")")
+            .replace("; wv;", ";")
+            .replace("Version/4.0 ", "")
+            .replace("Version/4.0", "")
+            .trim()
+        return if (cleaned.isEmpty()) base else "$cleaned Trafade/1.1"
+    }
+
+    private fun httpErrorHint(code: Int): String = when (code) {
+        403, 429, 503 ->
+            "Situs menolak permintaan (kode $code). Biasanya karena proteksi bot (Cloudflare) yang tidak bisa dilalui browser bawaan aplikasi. Coba \"Buka di browser\"."
+        else -> "Server situs menjawab dengan kode $code."
     }
 
     private fun friendlyError(code: Int, description: String?): String = when (code) {
