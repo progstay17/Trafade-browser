@@ -2,19 +2,20 @@
 
 Browser Android dengan profil ganda. Tiap profil punya cookie, login, localStorage
 dan riwayat sendiri lewat API multi-profile `androidx.webkit` (`ProfileStore` +
-`WebViewCompat.setProfile`), jadi tidak perlu mengelola `CookieManager` manual.
+`WebViewBuilder.setProfile`), jadi tidak perlu mengelola `CookieManager` manual.
 
-Situs bisa di-install seperti Chrome: satu ikon di home screen per situs
+Situs bisa di-"install" seperti Chrome: satu ikon di home screen per situs
 (`ShortcutManagerCompat.requestPinShortcut`), dan ganti profil tetap dilakukan
 di dalam app.
 
 - Package: `com.trafade.browser`
-- minSdk 26, compileSdk 37, targetSdk 36, Kotlin + Jetpack Compose + Room
+- minSdk 26, targetSdk 36, Kotlin + Jetpack Compose + Room
 - Deep link: `trafade://open?space=<id>&profile=<nama>`
+- Ikon launcher adaptif: `res/drawable-nodpi/ic_launcher_foreground.webp` di atas latar `#3E4921`
 
 ## Build lokal
 
-Butuh JDK 17 dan Android SDK platform 37.
+Butuh JDK 17 dan Android SDK 36.
 
 ```bash
 gradle :app:assembleDebug
@@ -39,14 +40,13 @@ base64 -w0 trafade.keystore   # isi hasilnya ke secret KEYSTORE_BASE64
 
 ## Struktur
 
-- `data/` - Room: profil, situs, URL terakhir per (situs, profil), riwayat
-- `web/WebViewProfiles.kt` - feature gate `MULTI_PROFILE` + WebView per profil
-- `pwa/` - pembacaan `manifest.webmanifest` dan pemasangan shortcut
-- `ui/` - Compose: address bar, sheet profil, daftar situs, riwayat
+- `data/` — Room: profil, situs, URL terakhir per (situs, profil), riwayat
+- `web/WebViewProfiles.kt` — feature gate `MULTI_PROFILE` + pembuatan WebView per profil
+- `pwa/` — pembacaan `manifest.webmanifest` dan pemasangan shortcut
+- `ui/` — Compose: address bar, sheet profil, daftar situs, riwayat
 
 ## Catatan
 
 - Multi-profil butuh WebView yang mendukung `MULTI_PROFILE`. Kalau tidak, app
   otomatis jalan dalam mode satu profil.
 - Hanya satu WebView yang hidup pada satu waktu supaya hemat memori.
-- Tanpa wrapper Gradle: CI memakai `gradle/actions/setup-gradle` dengan Gradle 9.9.3.
