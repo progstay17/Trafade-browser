@@ -6,7 +6,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -17,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.webkit.WebViewCompat
 import com.trafade.browser.data.HistoryEntity
 import com.trafade.browser.data.ProfileEntity
+import com.trafade.browser.data.SpaceEntity
 import com.trafade.browser.data.SpaceEntity as Space
 import com.trafade.browser.data.TrafadeDatabase
 import com.trafade.browser.data.TrafadeRepository
@@ -33,9 +37,21 @@ import java.net.URI
 
 enum class Screen { BROWSER, SPACES, HISTORY }
 
+/** Satu tab. Hanya tab aktif yang punya WebView hidup; tab lain menyimpan state-nya. */
+data class Tab(
+    val id: Long,
+    val url: String = TrafadeState.HOME,
+    val title: String = "Tab baru",
+    val spaceId: Long = 0L,
+    val session: Bundle? = null
+)
+
 /**
  * State utama Trafade. Satu WebView hidup pada satu waktu (satu renderer process),
  * dan WebView-nya diikat ke Profile milik profil yang sedang aktif.
+ *
+ * Tab disimpan sebagai daftar: pindah tab menyimpan state WebView tab lama lalu
+ * membuat WebView baru untuk tab tujuan, jadi memori tetap sama seperti satu tab.
  */
 class TrafadeState(private val app: Application) {
 
@@ -51,24 +67,27 @@ class TrafadeState(private val app: Application) {
 
     var screen by mutableStateOf(Screen.BROWSER); private set
     var showProfileSheet by mutableStateOf(false)
+    var showTabsSheet by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
     var sessionKey by mutableStateOf(0); private set
+
+    var tabs by mutableStateOf(listOf(Tab(id = 1L, title = "Beranda"))); private set
+    var activeTabId by mutableStateOf(1L); private set
 
     var address by mutableStateOf(HOME); private set
     var pageTitle by mutableStateOf("Trafade"); private set
     var progress by mutableStateOf(1f); private set
     var canGoBack by mutableStateOf(false); private set
     var canGoForward by mutableStateOf(false); private set
+    var pageError by mutableStateOf<String?>(null); private set
 
     private var webView: WebView? = null
-    private val savedStates = mutableMapOf<String, Bundle>()
     private var pendingUrl: String? = null
     private var lastRecorded: String? = null
+    private var nextTabId = 2L
 
+    val activeTab: Tab? get() = tabs.firstOrNull { it.id == activeTabId }
     val multiProfileSupported: Boolean get() = WebViewProfiles.supportsMultiProfile
-
-    private val sessionKeyOf: String
-        get() = "${currentProfile?.id ?: 0}:${currentSpace?.id ?: 0}"
 
     init {
         scope.launch {
@@ -83,7 +102,88 @@ class TrafadeState(private val app: Application) {
         if (currentProfile == null) currentProfile = profiles.firstOrNull()
         currentProfile?.let { WebViewProfiles.ensureProfile(it.name) }
         if (currentSpace == null && spaces.isNotEmpty()) currentSpace = spaces.first()
-        history = repo.history(currentSpace?.id ?: 0, currentProfile?.id ?: 0)
+        history = repo.history(currentProfile?.id ?: 0)
+    }
+
+    // ---------------------------------------------------------------- Tab
+
+    private fun updateTab(id: Long, transform: (Tab) -> Tab) {
+        tabs = tabs.map { if (it.id == id) transform(it) else it }
+    }
+
+    fun selectTab(id: Long) {
+        if (id == activeTabId) {
+            showTabsSheet = false
+            return
+        }
+        val tab = tabs.firstOrNull { it.id == id } ?: return
+        persistSession()
+        activeTabId = id
+        currentSpace = if (tab.spaceId == 0L) null else spaces.firstOrNull { it.id == tab.spaceId }
+        address = tab.url
+        pageTitle = tab.title
+        lastRecorded = null
+        pageError = null
+        progress = 1f
+        screen = Screen.BROWSER
+        showTabsSheet = false
+        sessionKey++
+    }
+
+    fun newTab(url: String = HOME, spaceId: Long = 0L) {
+        persistSession()
+        val tab = Tab(id = nextTabId++, url = url, title = url, spaceId = spaceId)
+        tabs = tabs + tab
+        activeTabId = tab.id
+        address = url
+        pageTitle = if (url == HOME) "Beranda" else url
+        canGoBack = false
+        canGoForward = false
+        pageError = null
+        progress = 1f
+        lastRecorded = null
+        screen = Screen.BROWSER
+        showTabsSheet = false
+        sessionKey++
+    }
+
+    fun closeTab(id: Long) {
+        val closingActive = id == activeTabId
+        val remaining = tabs.filterNot { it.id == id }
+        if (remaining.isEmpty()) {
+            val fresh = Tab(id = nextTabId++, title = "Beranda")
+            tabs = listOf(fresh)
+            activeTabId = fresh.id
+            currentSpace = null
+            address = HOME
+            pageTitle = "Trafade"
+            canGoBack = false
+            canGoForward = false
+            lastRecorded = null
+            pageError = null
+            progress = 1f
+            sessionKey++
+            return
+        }
+        val index = tabs.indexOfFirst { it.id == id }.coerceAtLeast(0)
+        tabs = remaining
+        if (closingActive) {
+            val next = remaining[index.coerceAtMost(remaining.size - 1)]
+            activeTabId = next.id
+            currentSpace = if (next.spaceId == 0L) null else spaces.firstOrNull { it.id == next.spaceId }
+            address = next.url
+            pageTitle = next.title
+            canGoBack = false
+            canGoForward = false
+            lastRecorded = null
+            pageError = null
+            progress = 1f
+            sessionKey++
+        }
+    }
+
+    fun openTabsSheet() {
+        showTabsSheet = true
     }
 
     // ---------------------------------------------------------------- WebView
@@ -93,13 +193,14 @@ class TrafadeState(private val app: Application) {
         val view = WebViewProfiles.create(context, profile?.name)
         webView = view
         configure(view, profile)
-        savedStates[sessionKeyOf]?.let { bundle ->
-            runCatching { view.restoreState(bundle) }
-        }
+
+        val tab = activeTab
+        val saved = tab?.session
+        if (saved != null) runCatching { view.restoreState(saved) }
         if (view.url.isNullOrBlank()) {
-            val target = pendingUrl ?: address
+            val target = pendingUrl ?: tab?.url ?: address
             pendingUrl = null
-            view.loadUrl(target)
+            runCatching { view.loadUrl(target) }
         }
         return view
     }
@@ -115,39 +216,71 @@ class TrafadeState(private val app: Application) {
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
+            // Banyak situs memakai window.open / target=_blank (login OAuth, link luar).
+            // Tanpa ini klik-nya tidak melakukan apa-apa dan halaman terlihat "blank".
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = userAgentString + " Trafade/1.0"
+            userAgentString = userAgentString + " Trafade/1.1"
         }
 
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (url != null) address = url
+                pageError = null
                 syncButtons(view)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
                 if (url != null) address = url
-                view.title?.takeIf { it.isNotBlank() }?.let { pageTitle = it }
+                val title = view.title?.takeIf { it.isNotBlank() }
+                if (title != null) pageTitle = title
+                activeTab?.let { tab ->
+                    updateTab(tab.id) {
+                        it.copy(
+                            url = url ?: it.url,
+                            title = title ?: it.title,
+                            spaceId = it.spaceId
+                        )
+                    }
+                }
                 progress = 1f
                 syncButtons(view)
                 saveLastUrl(view)
+                // Jaring pengaman: sebagian navigasi tidak memicu doUpdateVisitedHistory.
+                if (url != null && url != lastRecorded) recordVisit(view, isReload = false, url = url)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 if (url != null) address = url
-                recordVisit(view, isReload)
+                recordVisit(view, isReload, url)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val scheme = uri.scheme ?: return false
-                if (scheme == "http" || scheme == "https" || scheme == "file") return false
-                return runCatching {
-                    app.startActivity(
-                        Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    true
-                }.getOrDefault(true)
+                if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "about") return false
+                return openExternal(uri)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                if (!request.isForMainFrame) return
+                pageError = friendlyError(error.errorCode, error.description?.toString())
+                progress = 1f
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail
+            ): Boolean {
+                pageError = "Mesin WebView berhenti saat membuka halaman ini. Coba muat ulang."
+                webView = null
+                sessionKey++
+                return true
             }
         }
 
@@ -157,7 +290,19 @@ class TrafadeState(private val app: Application) {
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
-                if (!title.isNullOrBlank()) pageTitle = title
+                if (title.isNullOrBlank()) return
+                pageTitle = title
+                activeTab?.let { tab -> updateTab(tab.id) { it.copy(title = title) } }
+            }
+
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message
+            ): Boolean {
+                openPopupInTab(resultMsg)
+                return true
             }
         }
 
@@ -165,7 +310,54 @@ class TrafadeState(private val app: Application) {
     }
 
     /**
-     * Jembatan opsional: window.Trafade.postMessage('{"type":"switchProfile","profile":"Kerja"}')
+     * window.open() / target=_blank tidak punya WebView tujuan sendiri di app ini.
+     * WebView sementara dipakai untuk menangkap URL-nya, lalu URL itu dibuka di tab baru.
+     */
+    private fun openPopupInTab(resultMsg: Message) {
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return
+        val probe = WebView(app)
+        var captured = false
+
+        fun capture(url: String?) {
+            if (captured) return
+            captured = true
+            transport.webView = null
+            runCatching { probe.stopLoading() }
+            probe.post { runCatching { probe.destroy() } }
+            openPopupUrl(url)
+        }
+
+        probe.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                capture(request.url?.toString())
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                capture(url)
+            }
+        }
+        transport.webView = probe
+        runCatching { resultMsg.sendToTarget() }
+    }
+
+    private fun openPopupUrl(url: String?) {
+        val target = url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: return
+        val lower = target.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            newTab(target)
+        } else {
+            runCatching { Uri.parse(target) }.getOrNull()?.let { openExternal(it) }
+        }
+    }
+
+    private fun openExternal(uri: Uri): Boolean = runCatching {
+        app.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(true)
+
+    /**
+     * Jembatan opsional untuk situs terdaftar: window.Trafade.postMessage('{"type":"switchProfile","profile":"Kerja"}')
      */
     private fun attachBridge(view: WebView) {
         if (!WebViewProfiles.supportsWebMessage) return
@@ -199,8 +391,17 @@ class TrafadeState(private val app: Application) {
 
     fun goBack() = webView?.let { if (it.canGoBack()) it.goBack() }
     fun goForward() = webView?.let { if (it.canGoForward()) it.goForward() }
-    fun reload() = webView?.reload()
+    fun reload() {
+        pageError = null
+        webView?.reload()
+    }
     fun stop() = webView?.stopLoading()
+    fun clearError() { pageError = null }
+    fun retry() {
+        pageError = null
+        val view = webView
+        if (view == null) sessionKey++ else view.reload()
+    }
 
     fun submit(input: String) {
         val text = input.trim()
@@ -208,32 +409,41 @@ class TrafadeState(private val app: Application) {
         val url = if (looksLikeUrl(text)) normalizeUrl(text) else searchUrl(text)
         address = url
         lastRecorded = null
+        pageError = null
+        progress = 0f
+        screen = Screen.BROWSER
+        activeTab?.let { tab -> updateTab(tab.id) { it.copy(url = url) } }
         webView?.loadUrl(url)
     }
 
     fun openHome() {
         currentSpace = null
         screen = Screen.BROWSER
-        address = HOME
         lastRecorded = null
-        sessionKey++
+        pageError = null
+        val tab = activeTab
+        if (tab != null && tab.url == HOME && !canGoBack) {
+            webView?.loadUrl(HOME)
+            return
+        }
+        newTab(HOME)
     }
 
     fun openSpace(space: Space?) {
-        persistSession()
+        if (space == null) {
+            openHome()
+            return
+        }
         currentSpace = space
-        screen = Screen.BROWSER
-        lastRecorded = null
-        address = space?.startUrl ?: HOME
-        sessionKey++
-        val profile = currentProfile ?: return
-        if (space == null) return
+        val profile = currentProfile
+        if (profile == null) {
+            newTab(space.startUrl, space.id)
+            return
+        }
         scope.launch {
             val saved = repo.lastUrl(space.id, profile.id)
-            if (!saved.isNullOrBlank() && saved != space.startUrl) {
-                address = saved
-                webView?.loadUrl(saved)
-            }
+            val url = saved?.takeIf { it.isNotBlank() } ?: space.startUrl
+            newTab(url = url, spaceId = space.id)
         }
     }
 
@@ -252,9 +462,20 @@ class TrafadeState(private val app: Application) {
         WebViewProfiles.ensureProfile(profile.name)
         currentProfile = profile
         showProfileSheet = false
+        currentSpace = null
+        // Tab milik profil lama tidak dibawa: tiap profil mulai dari beranda sendiri.
+        val tab = Tab(id = nextTabId++, title = "Beranda")
+        tabs = listOf(tab)
+        activeTabId = tab.id
+        address = HOME
+        pageTitle = "Trafade"
+        canGoBack = false
+        canGoForward = false
         lastRecorded = null
+        pageError = null
+        progress = 1f
         sessionKey++
-        scope.launch { history = repo.history(currentSpace?.id ?: 0, profile.id) }
+        scope.launch { history = repo.history(profile.id) }
         notice = "Profil: ${profile.name}"
     }
 
@@ -306,6 +527,7 @@ class TrafadeState(private val app: Application) {
             )
             spaces = repo.spaces()
             currentSpace = space
+            activeTab?.let { tab -> updateTab(tab.id) { it.copy(spaceId = space.id) } }
             val pinned = ShortcutInstaller.pin(app, space, icon)
             notice = if (pinned) {
                 "\"${space.name}\" dipin ke home screen"
@@ -328,16 +550,15 @@ class TrafadeState(private val app: Application) {
 
     fun openHistory() {
         screen = Screen.HISTORY
-        scope.launch {
-            history = repo.history(currentSpace?.id ?: 0, currentProfile?.id ?: 0)
-        }
+        scope.launch { history = repo.history(currentProfile?.id ?: 0) }
     }
 
     fun clearHistory() {
+        val profile = currentProfile ?: return
         scope.launch {
-            repo.clearHistory()
+            repo.clearHistory(profile.id)
             history = emptyList()
-            notice = "Riwayat dihapus"
+            notice = "Riwayat profil ${profile.name} dihapus"
         }
     }
 
@@ -364,12 +585,7 @@ class TrafadeState(private val app: Application) {
             if (space != null) {
                 openSpace(space)
             } else {
-                uri.getQueryParameter("url")?.let {
-                    address = it
-                    screen = Screen.BROWSER
-                    sessionKey++
-                    scope.launch { webView?.loadUrl(it) }
-                }
+                uri.getQueryParameter("url")?.let { newTab(it) }
             }
         }
     }
@@ -378,34 +594,36 @@ class TrafadeState(private val app: Application) {
 
     fun persistSession() {
         val view = webView ?: return
-        val profile = currentProfile ?: return
+        val tab = activeTab ?: return
         val url = view.url ?: return
         val bundle = Bundle()
         runCatching { view.saveState(bundle) }
-        savedStates[sessionKeyOf] = bundle
-        val spaceId = currentSpace?.id ?: 0L
-        scope.launch { repo.saveLastUrl(spaceId, profile.id, url) }
+        updateTab(tab.id) { it.copy(url = url, title = pageTitle, session = bundle) }
+        if (tab.spaceId > 0) {
+            val profile = currentProfile ?: return
+            scope.launch { repo.saveLastUrl(tab.spaceId, profile.id, url) }
+        }
     }
 
     private fun saveLastUrl(view: WebView) {
         val profile = currentProfile ?: return
         val url = view.url ?: return
-        val spaceId = currentSpace?.id ?: 0L
+        val spaceId = activeTab?.spaceId ?: 0L
+        if (spaceId == 0L) return
         scope.launch { repo.saveLastUrl(spaceId, profile.id, url) }
     }
 
-    private fun recordVisit(view: WebView, isReload: Boolean) {
+    private fun recordVisit(view: WebView, isReload: Boolean, url: String? = null) {
         val profile = currentProfile ?: return
-        val url = view.url ?: return
-        if (!isReload && url == lastRecorded) return
-        lastRecorded = url
-        val spaceId = currentSpace?.id ?: 0L
+        val target = url ?: view.url ?: return
+        if (!isReload && target == lastRecorded) return
+        if (target == HOME) return
+        lastRecorded = target
+        val spaceId = activeTab?.spaceId ?: 0L
         val title = view.title
         scope.launch {
-            repo.recordVisit(spaceId, profile.id, url, title)
-            if (screen == Screen.HISTORY) {
-                history = repo.history(currentSpace?.id ?: 0, profile.id)
-            }
+            repo.recordVisit(spaceId, profile.id, target, title)
+            if (screen == Screen.HISTORY) history = repo.history(profile.id)
         }
     }
 
@@ -417,6 +635,18 @@ class TrafadeState(private val app: Application) {
     fun dispose() {
         persistSession()
         webView?.let { releaseWebView(it) }
+    }
+
+    private fun friendlyError(code: Int, description: String?): String = when (code) {
+        WebViewClient.ERROR_HOST_LOOKUP ->
+            "Alamat situs tidak ditemukan. Periksa ejaan URL atau koneksi internet."
+        WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT ->
+            "Situs tidak merespons. Coba lagi sebentar lagi."
+        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE ->
+            "Koneksi aman ke situs ini gagal (sertifikat SSL)."
+        WebViewClient.ERROR_UNSUPPORTED_SCHEME ->
+            "Jenis alamat ini tidak didukung browser."
+        else -> description?.takeIf { it.isNotBlank() } ?: "Halaman gagal dimuat (kode $code)."
     }
 
     private fun looksLikeUrl(text: String): Boolean {
