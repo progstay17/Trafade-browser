@@ -1,0 +1,27 @@
+name: Apply 1.1.5
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'ci: apply 1.1.5')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply patch
+        run: |
+          base64 -d tools/1.1.5.patch.b64 > /tmp/1.1.5.patch
+          git apply /tmp/1.1.5.patch
+          git rm -q tools/1.1.5.patch.b64 tools/probe.yml
+          git rm -q .github/workflows/apply-115.yml
+          git config user.name "Trafade Bot"
+          git config user.email "bot@trafade.local"
+          git add -A
+          git commit -m "fix(webview): clip WebView dan hentikan render saat error (1.1.5)"
+          git push
