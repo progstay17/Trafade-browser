@@ -90,8 +90,8 @@ interface TrafadeDao {
     @Insert
     fun insertHistory(entry: HistoryEntity): Long
 
-    @Query("SELECT * FROM history WHERE spaceId = :spaceId AND profileId = :profileId ORDER BY visitedAt DESC LIMIT :limit")
-    fun historyFor(spaceId: Long, profileId: Long, limit: Int): List<HistoryEntity>
+    @Query("SELECT * FROM history WHERE profileId = :profileId ORDER BY visitedAt DESC LIMIT :limit")
+    fun historyForProfile(profileId: Long, limit: Int): List<HistoryEntity>
 
     @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT :limit")
     fun history(limit: Int): List<HistoryEntity>
@@ -99,6 +99,6 @@ interface TrafadeDao {
     @Query("DELETE FROM history WHERE id = :id")
     fun deleteHistory(id: Long)
 
-    @Query("DELETE FROM history")
-    fun clearHistory()
+    @Query("DELETE FROM history WHERE profileId = :profileId")
+    fun clearHistory(profileId: Long)
 }

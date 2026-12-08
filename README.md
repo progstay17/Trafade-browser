@@ -8,7 +8,11 @@ Situs bisa di-"install" seperti Chrome: satu ikon di home screen per situs
 (`ShortcutManagerCompat.requestPinShortcut`), dan ganti profil tetap dilakukan
 di dalam app.
 
+Tab: satu WebView hidup pada satu waktu, tab lain menyimpan URL dan state-nya.
+Pindah tab menyimpan state tab lama lalu memuat tab tujuan, jadi tetap hemat memori.
+
 - Package: `com.trafade.browser`
+- Versi: 1.1.0 (versionCode 4)
 - minSdk 26, targetSdk 36, Kotlin + Jetpack Compose + Room
 - Deep link: `trafade://open?space=<id>&profile=<nama>`
 - Ikon launcher adaptif: `res/drawable-nodpi/ic_launcher_foreground.webp` di atas latar `#3E4921`
@@ -38,14 +42,23 @@ atasnya tanpa uninstall.
 
 ## Build lewat GitHub Actions
 
-Workflow `.github/workflows/android.yml` jalan di setiap push ke `main`:
+Workflow `.github/workflows/android.yml`:
 
-- APK debug diunggah sebagai artifact `Trafade-apk`
-- Release `nightly` diperbarui otomatis dengan APK terbaru
-- Tag `v*` membuat release versi final
+- Push ke `main`: build, lalu prerelease `nightly` diperbarui dengan APK rilis
+  bertanda tangan (`Trafade-release.apk`). Artifact `Trafade-apk` di tab Actions
+  berisi APK yang sama.
+- Push tag `v*` (mis. `v1.1.0`): build dari commit tag itu dan menerbitkan release
+  final bernama tag tersebut, bukan prerelease. Unduhan stabil:
+  `https://github.com/<owner>/<repo>/releases/latest/download/Trafade-release.apk`
+- `workflow_dispatch`: build manual, tidak menerbitkan release.
+
+APK debug hanya diunggah sebagai cadangan kalau keempat secret signing kosong.
+Kalau secret terisi, tidak ada APK debug di artifact maupun di release.
 
 Untuk APK bertanda tangan (release), isi secrets repo:
 `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+Membuat keystore baru (kalau mau ganti kunci):
 
 ```bash
 keytool -genkeypair -v -keystore trafade.keystore -alias trafade \
@@ -53,15 +66,26 @@ keytool -genkeypair -v -keystore trafade.keystore -alias trafade \
 base64 -w0 trafade.keystore   # isi hasilnya ke secret KEYSTORE_BASE64
 ```
 
+Membuat rilis final:
+
+```bash
+git tag -a v1.1.0 -m "Trafade 1.1.0"
+git push origin v1.1.0
+```
+
 ## Struktur
 
 - `data/` — Room: profil, situs, URL terakhir per (situs, profil), riwayat
 - `web/WebViewProfiles.kt` — feature gate `MULTI_PROFILE` + pembuatan WebView per profil
 - `pwa/` — pembacaan `manifest.webmanifest` dan pemasangan shortcut
-- `ui/` — Compose: address bar, sheet profil, daftar situs, riwayat
+- `ui/` — Compose: address bar, sheet tab & profil, daftar situs, riwayat
 
 ## Catatan
 
 - Multi-profil butuh WebView yang mendukung `MULTI_PROFILE`. Kalau tidak, app
   otomatis jalan dalam mode satu profil.
-- Hanya satu WebView yang hidup pada satu waktu supaya hemat memori.
+- Hanya satu WebView yang hidup pada satu waktu supaya hemat memori; tab
+  menyimpan state dan URL-nya masing-masing.
+- `window.open` / `target=_blank` dibuka sebagai tab baru, dan kegagalan muat
+  halaman (DNS, koneksi, SSL, renderer berhenti) menampilkan panel error dengan
+  tombol coba lagi, bukan halaman kosong.

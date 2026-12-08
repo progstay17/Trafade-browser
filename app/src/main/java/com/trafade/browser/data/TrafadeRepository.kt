@@ -89,12 +89,11 @@ class TrafadeRepository(private val dao: TrafadeDao) {
         Unit
     }
 
-    suspend fun history(spaceId: Long, profileId: Long, limit: Int = 300): List<HistoryEntity> =
-        withContext(io) {
-            if (spaceId > 0) dao.historyFor(spaceId, profileId, limit) else dao.history(limit)
-        }
+    /** Riwayat satu profil, lintas situs, seperti browser biasa. */
+    suspend fun history(profileId: Long, limit: Int = 300): List<HistoryEntity> =
+        withContext(io) { dao.historyForProfile(profileId, limit) }
 
-    suspend fun clearHistory() = withContext(io) { dao.clearHistory() }
+    suspend fun clearHistory(profileId: Long) = withContext(io) { dao.clearHistory(profileId) }
 
     suspend fun deleteHistory(id: Long) = withContext(io) { dao.deleteHistory(id) }
 }
