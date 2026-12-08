@@ -255,6 +255,27 @@ class TrafadeState(private val app: Application) {
                 saveLastUrl(view)
                 // Jaring pengaman: sebagian navigasi tidak memicu doUpdateVisitedHistory.
                 if (url != null && url != lastRecorded) recordVisit(view, isReload = false, url = url)
+                // Deteksi halaman yang secara efektif diblokir / kosong (mis. challenge
+                // Cloudflare yang lolos HTTP 200, atau halaman putih tanpa konten).
+                // onReceivedHttpError hanya menangkap status >=400; challenge yang gagal
+                // sering berakhir 200 dengan body kosong / "Just a moment...".
+                val capturedUrl = url
+                view.postDelayed({
+                    if (view !== webView) return@postDelayed
+                    if (capturedUrl != null && view.url != null && view.url != capturedUrl) return@postDelayed
+                    runCatching {
+                        view.evaluateJavascript(
+                            "(function(){try{var t=(document.title||'').toLowerCase();var b=document.body?(document.body.innerText||''):'';var h=document.documentElement?(document.documentElement.outerHTML||''):'';var hl=h.toLowerCase();if(hl.indexOf('challenges.cloudflare.com')!==-1||hl.indexOf('challenge-platform')!==-1||hl.indexOf('cf-challenge')!==-1||hl.indexOf('turnstile')!==-1||t.indexOf('just a moment')!==-1||b.toLowerCase().indexOf('just a moment')!==-1||b.toLowerCase().indexOf('checking your browser')!==-1||b.toLowerCase().indexOf('verify you are human')!==-1||b.toLowerCase().indexOf('enable javascript and cookies')!==-1)return 'cf';var bt=b.replace(/\\s+/g,' ').trim();if(!bt||bt.length<80)return 'blank';return 'ok';}catch(e){return 'err';}})()"
+                        ) { result ->
+                            val r = result?.trim()?.trim('"') ?: ""
+                            if (r == "cf" || r == "blank") {
+                                if (pageError == null) {
+                                    pageError = if (r == "cf") httpErrorHint(403) else "Halaman terlihat kosong. Coba \"Buka di browser\"."
+                                }
+                            }
+                        }
+                    }
+                }, 3500L)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -666,13 +687,17 @@ class TrafadeState(private val app: Application) {
      * Token yang dibuang: "; wv)" dan "Version/4.0 ".
      */
     private fun chromeLikeUserAgent(base: String): String {
+        // Buang semua penanda WebView yang membuat situs menganggap app ini in-app
+        // browser. Jangan tambahkan token kustom (fingerprint tambahan).
         val cleaned = base
             .replace("; wv)", ")")
             .replace("; wv;", ";")
+            .replace("; wv", "")
+            .replace("(wv)", "")
             .replace("Version/4.0 ", "")
             .replace("Version/4.0", "")
             .trim()
-        return if (cleaned.isEmpty()) base else "$cleaned Trafade/1.1"
+        return if (cleaned.isEmpty()) base else cleaned
     }
 
     private fun httpErrorHint(code: Int): String = when (code) {
