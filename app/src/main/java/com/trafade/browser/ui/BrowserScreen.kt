@@ -2,6 +2,7 @@ package com.trafade.browser.ui
 
 import android.graphics.Bitmap
 import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -86,6 +88,7 @@ import java.util.Locale
 @Composable
 fun TrafadeRoot(state: TrafadeState) {
     TrafadeTheme {
+        LaunchedEffect(state.pageError) { state.syncWebViewVisibility() }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Scaffold(
                 topBar = {
@@ -104,13 +107,27 @@ fun TrafadeRoot(state: TrafadeState) {
                 },
                 bottomBar = { BrowserBottomBar(state) }
             ) { padding ->
+                // WebView selalu hidup di sini, layar lain menumpang di atasnya,
+                // jadi pindah ke Riwayat/Situs tidak memuat ulang halaman.
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                     key(state.sessionKey) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { context -> state.createWebView(context) },
+                            // WebView di Compose tidak lagi auto-clip; background putihnya
+                            // bisa tergambar di luar batas dan menutupi Compose (panel error).
+                            // Clip ke batas AndroidView agar layer WebView tidak menimpa UI.
+                            modifier = Modifier.fillMaxSize().clipToBounds(),
+                            factory = { context ->
+                                state.createWebView(context).apply {
+                                    clipToOutline = true
+                                    outlineProvider = ViewOutlineProvider.BOUNDS
+                                }
+                            },
                             update = { view ->
-                                view.visibility = if (state.pageError != null) View.GONE else View.VISIBLE
+                                // Sembunyikan + hentikan rendering WebView saat ada error,
+                                // supaya surface hardware-nya tidak tetap menutupi panel.
+                                val hasError = state.pageError != null
+                                view.visibility = if (hasError) View.GONE else View.VISIBLE
+                                if (hasError) view.onPause() else view.onResume()
                             },
                             onRelease = { view -> state.releaseWebView(view) }
                         )
@@ -160,6 +177,8 @@ private fun NoticeBar(state: TrafadeState) {
         }
     }
 }
+
+// ------------------------------------------------------------------- Browser
 
 @Composable
 private fun BrowserTopBar(state: TrafadeState) {
@@ -376,6 +395,8 @@ private fun ErrorPane(
     }
 }
 
+// ---------------------------------------------------------------------- Tab
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TabsSheet(state: TrafadeState) {
@@ -439,6 +460,8 @@ private fun TabsSheet(state: TrafadeState) {
         }
     }
 }
+
+// -------------------------------------------------------------------- Profil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -530,6 +553,8 @@ private fun ProfileRow(profile: ProfileEntity, active: Boolean, onSelect: () -> 
     }
 }
 
+// --------------------------------------------------------------------- Situs
+
 @Composable
 private fun SpacesScreen(state: TrafadeState) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -590,6 +615,8 @@ private fun SpaceRow(space: SpaceEntity, onOpen: () -> Unit, onDelete: () -> Uni
     }
 }
 
+// ------------------------------------------------------------------- Riwayat
+
 @Composable
 private fun HistoryScreen(state: TrafadeState) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -633,6 +660,8 @@ private fun HistoryScreen(state: TrafadeState) {
         }
     }
 }
+
+// ------------------------------------------------------------------- Umum
 
 @Composable
 private fun ScreenHeader(title: String, onBack: () -> Unit, action: @Composable (() -> Unit)? = null) {

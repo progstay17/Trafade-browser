@@ -12,7 +12,7 @@ Tab: satu WebView hidup pada satu waktu, tab lain menyimpan URL dan state-nya.
 Pindah tab menyimpan state tab lama lalu memuat tab tujuan, jadi tetap hemat memori.
 
 - Package: `com.trafade.browser`
-- Versi: 1.1.4 (versionCode 8)
+- Versi: 1.1.5 (versionCode 9)
 - minSdk 26, targetSdk 36, Kotlin + Jetpack Compose + Room
 - Deep link: `trafade://open?space=<id>&profile=<nama>`
 - Ikon launcher adaptif: `res/drawable-nodpi/ic_launcher_foreground.webp` di atas latar `#3E4921`

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
@@ -16,6 +17,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -81,7 +83,14 @@ class TrafadeState(private val app: Application) {
     var progress by mutableStateOf(1f); private set
     var canGoBack by mutableStateOf(false); private set
     var canGoForward by mutableStateOf(false); private set
-    var pageError by mutableStateOf<String?>(null); private set
+    private val _pageError = mutableStateOf<String?>(null)
+    var pageError: String?
+        get() = _pageError.value
+        private set(value) {
+            _pageError.value = value
+            // Pastikan WebView (layer hardware) tidak menutupi panel error.
+            syncWebViewVisibility()
+        }
 
     private var webView: WebView? = null
     private var pendingUrl: String? = null
@@ -229,6 +238,16 @@ class TrafadeState(private val app: Application) {
         }
         // Claude, login OAuth, dan situs ber-CAPTCHA butuh cookie pihak ketiga.
         runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
+
+        // Root cause white screen di Compose: WebView menggambar background putih
+        // di luar batasnya (unbounded) dan dapat menutupi Compose yang digambar
+        // sesudahnya. Buat background transparan + clip ke batas view supaya panel
+        // error benar-benar terlihat saat WebView disembunyikan/dijeda.
+        runCatching { view.setBackgroundColor(Color.TRANSPARENT) }
+        runCatching {
+            view.clipToOutline = true
+            view.outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+        }
 
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -484,7 +503,21 @@ class TrafadeState(private val app: Application) {
         webView?.reload()
     }
     fun stop() = webView?.stopLoading()
-    fun clearError() { pageError = null }
+    fun clearError() { pageError = null; syncWebViewVisibility() }
+    /** Pastikan WebView tidak merender di atas panel error (hardware layer). */
+    fun syncWebViewVisibility() {
+        val view = webView ?: return
+        if (pageError != null) {
+            view.visibility = View.GONE
+            // Hentikan rendering/JS WebView agar surface hardware-nya tidak tetap
+            // menutupi Compose (View.GONE saja bisa tertinggal pada beberapa device).
+            runCatching { view.onPause() }
+            runCatching { view.stopLoading() }
+        } else {
+            view.visibility = View.VISIBLE
+            runCatching { view.onResume() }
+        }
+    }
 
     /** Buka halaman yang sedang tampil di browser lain (Chrome) lewat intent VIEW. */
     fun openExternally() {
